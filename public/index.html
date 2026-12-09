@@ -1,0 +1,473 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>History of Borders</title>
+<meta name="description" content="Every polity's territory from 3400 BC to today. Scrub through 5,000 years of borders.">
+<link rel="stylesheet" href="https://unpkg.com/maplibre-gl@5.24.1/dist/maplibre-gl.css">
+<script src="https://unpkg.com/maplibre-gl@5.24.1/dist/maplibre-gl.js"></script>
+<script src="https://unpkg.com/pmtiles@4.5.0/dist/pmtiles.js"></script>
+<style>
+  :root {
+    --ink: #2f241a;
+    --ink-soft: #6b5a48;
+    --paper: #f6f0e2;
+    --paper-2: #ede4cf;
+    --line: #d8cbb0;
+    --accent: #8a3b24;
+    --serif: "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif;
+    --sans: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: #c9dbdc; color: var(--ink); font-family: var(--sans); }
+  #map { position: absolute; inset: 0; }
+
+  .card {
+    background: color-mix(in srgb, var(--paper) 94%, transparent);
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    box-shadow: 0 2px 14px rgba(60, 40, 20, .14);
+    backdrop-filter: blur(4px);
+  }
+
+  /* title + search */
+  #head { position: absolute; top: 12px; left: 12px; width: 300px; padding: 12px 14px; z-index: 3; }
+  #head h1 { font-family: var(--serif); font-size: 21px; margin: 0; font-weight: 600; letter-spacing: .2px; }
+  #head p { margin: 2px 0 10px; font-size: 12.5px; color: var(--ink-soft); }
+  #search { width: 100%; padding: 7px 10px; border: 1px solid var(--line); border-radius: 7px; background: #fffdf8; font: inherit; font-size: 14px; color: var(--ink); }
+  #search:focus { outline: 2px solid color-mix(in srgb, var(--accent) 40%, transparent); }
+  #results { list-style: none; margin: 4px 0 0; padding: 0; max-height: 300px; overflow: auto; }
+  #results li { padding: 6px 8px; border-radius: 6px; cursor: pointer; display: flex; gap: 8px; align-items: center; font-size: 13.5px; }
+  #results li.on, #results li:hover { background: var(--paper-2); }
+  #results li small { color: var(--ink-soft); margin-left: auto; white-space: nowrap; }
+  .sw { width: 11px; height: 11px; border-radius: 3px; flex: none; border: 1px solid rgba(0,0,0,.2); }
+
+  /* year readout */
+  #yearbox { position: absolute; top: 12px; left: 50%; transform: translateX(-50%); padding: 6px 18px 8px; text-align: center; z-index: 2; pointer-events: none; }
+  #year { font-family: var(--serif); font-size: 34px; font-weight: 600; line-height: 1.1; font-variant-numeric: lining-nums; }
+  #count { font-size: 12px; color: var(--ink-soft); }
+
+  /* timeline */
+  #timeline { position: absolute; left: 12px; right: 12px; bottom: 28px; padding: 10px 14px 6px; z-index: 3; display: grid; grid-template-columns: auto 1fr auto; gap: 12px; align-items: center; }
+  .btns { display: flex; gap: 4px; align-items: center; }
+  button, select { font: inherit; font-size: 13px; color: var(--ink); background: #fffdf8; border: 1px solid var(--line); border-radius: 6px; padding: 5px 8px; cursor: pointer; }
+  button:hover, select:hover { background: var(--paper-2); }
+  #play { width: 40px; font-size: 15px; }
+  #track { position: relative; padding-bottom: 16px; }
+  #slider { width: 100%; margin: 0; accent-color: var(--accent); height: 22px; }
+  #ticks { position: absolute; left: 0; right: 0; bottom: 0; height: 14px; font-size: 10.5px; color: var(--ink-soft); }
+  #ticks span { position: absolute; transform: translateX(-50%); white-space: nowrap; }
+  #ticks span::before { content: ""; position: absolute; left: 50%; top: -5px; height: 4px; border-left: 1px solid var(--line); }
+  #yearIn { width: 92px; font: inherit; font-size: 13px; padding: 5px 7px; border: 1px solid var(--line); border-radius: 6px; background: #fffdf8; color: var(--ink); }
+
+  /* info panel */
+  #panel { position: absolute; top: 12px; right: 54px; width: 320px; max-height: calc(100% - 140px); overflow: auto; padding: 14px 16px; z-index: 3; display: none; }
+  #panel.open { display: block; }
+  #panel h2 { font-family: var(--serif); font-size: 20px; margin: 0 24px 4px 0; display: flex; gap: 8px; align-items: center; }
+  #panel .sw { width: 14px; height: 14px; }
+  #panel .kind { font-size: 11px; text-transform: uppercase; letter-spacing: .8px; color: var(--accent); }
+  #panel dl { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; margin: 12px 0; font-size: 13.5px; }
+  #panel dt { color: var(--ink-soft); }
+  #panel dd { margin: 0; }
+  #panel a, .link { color: var(--accent); cursor: pointer; text-decoration: none; }
+  #panel a:hover, .link:hover { text-decoration: underline; }
+  #close { position: absolute; top: 8px; right: 8px; border: 0; background: none; font-size: 18px; padding: 2px 8px; }
+  #spark { width: 100%; height: 70px; display: block; margin: 4px 0 2px; }
+  .sparkcap { font-size: 11px; color: var(--ink-soft); display: flex; justify-content: space-between; }
+  .actions { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 12px; }
+  .members { font-size: 13px; line-height: 1.6; }
+
+  #tip { position: absolute; pointer-events: none; z-index: 4; padding: 5px 9px; font-size: 13px; display: none; white-space: nowrap; }
+  #tip small { color: var(--ink-soft); display: block; font-size: 11.5px; }
+  #loading { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); padding: 10px 16px; z-index: 5; font-size: 14px; }
+
+  .maplibregl-ctrl-attrib { background: color-mix(in srgb, var(--paper) 85%, transparent) !important; font-size: 11px; }
+  .maplibregl-ctrl-bottom-right { bottom: 0; }
+
+  @media (max-width: 760px) {
+    #head { width: calc(100% - 24px); }
+    #yearbox { top: 136px; left: 12px; transform: none; padding: 4px 12px 6px; text-align: left; }
+    #year { font-size: 24px; }
+    #timeline { grid-template-columns: 1fr; bottom: 24px; gap: 6px; }
+    #timeline .btns { justify-content: center; }
+    #ticks .minor { display: none; }
+    #panel { top: auto; bottom: 196px; left: 12px; right: 12px; width: auto; max-height: calc(100% - 340px); }
+    .maplibregl-ctrl-top-right { display: none; }
+  }
+</style>
+</head>
+<body>
+<div id="map"></div>
+
+<div id="head" class="card">
+  <h1>History of Borders</h1>
+  <p>Every polity's territory, 3400 BC to today</p>
+  <input id="search" type="search" placeholder="Find a polity, e.g. Mongol Empire" autocomplete="off" spellcheck="false">
+  <ul id="results"></ul>
+</div>
+
+<div id="yearbox" class="card"><div id="year">AD 100</div><div id="count"></div></div>
+
+<div id="panel" class="card">
+  <button id="close" title="Close">×</button>
+  <div id="panelBody"></div>
+</div>
+
+<div id="timeline" class="card">
+  <div class="btns">
+    <button id="play" title="Play (space)">▶</button>
+    <button data-step="-10" title="Back 10 years (shift ←)">«</button>
+    <button data-step="-1" title="Back 1 year (←)">‹</button>
+    <button data-step="1" title="Forward 1 year (→)">›</button>
+    <button data-step="10" title="Forward 10 years (shift →)">»</button>
+  </div>
+  <div id="track">
+    <input id="slider" type="range" min="-3400" max="2024" step="1" value="100" aria-label="Year">
+    <div id="ticks"></div>
+  </div>
+  <div class="btns">
+    <input id="yearIn" value="AD 100" aria-label="Go to year" title="Type a year, e.g. 500 BC or 1066">
+    <select id="speed" title="Playback speed">
+      <option value="10">10 yr/s</option>
+      <option value="25">25 yr/s</option>
+      <option value="50" selected>50 yr/s</option>
+      <option value="100">100 yr/s</option>
+      <option value="250">250 yr/s</option>
+    </select>
+  </div>
+</div>
+
+<div id="tip" class="card"></div>
+<div id="loading" class="card">Loading 5,000 years of borders…</div>
+
+<script>
+// Data lives on R2. Bump the version folder (v1, v2…) whenever tools/build.py output changes.
+const DATA_BASE = new URLSearchParams(location.search).get("data")
+  || "https://pub-e3ecf9f1e1f644af92570d71148b733a.r2.dev/borders/v1/";
+const GLYPHS = "https://protomaps.github.io/basemaps-assets/fonts/{fontstack}/{range}.pbf";
+
+const MIN_YEAR = -3400, MAX_YEAR = 2024;
+let year = 100, selected = null, hovered = null;
+let INDEX = [], BY_ID = new Map();
+
+// ---------- years ----------
+const fmtYear = y => y < 0 ? `${-y} BC` : `AD ${y}`;
+const fmtSpan = (f, t) => (f < 0 && t < 0) ? `${-f} to ${-t} BC` : `${fmtYear(f)} to ${fmtYear(t)}`;
+function parseYear(s) {
+  s = String(s).trim().toUpperCase().replace(/[.,]/g, "");
+  const m = s.match(/^(AD|CE)?\s*(-?\d+)\s*(BC|BCE|AD|CE)?$/);
+  if (!m) return null;
+  let y = parseInt(m[2], 10);
+  if (m[3] === "BC" || m[3] === "BCE") y = -Math.abs(y);
+  return clampYear(y);
+}
+function clampYear(y) {
+  y = Math.round(Math.max(MIN_YEAR, Math.min(MAX_YEAR, y)));
+  return y === 0 ? 1 : y; // there is no year zero
+}
+const km2 = a => a >= 1e6 ? `${(a / 1e6).toFixed(2)} million km²` : `${Math.round(a).toLocaleString()} km²`;
+
+// ---------- map ----------
+const protocol = new pmtiles.Protocol();
+maplibregl.addProtocol("pmtiles", protocol.tile);
+const TILES = "pmtiles://" + DATA_BASE + "borders.pmtiles";
+
+const yearFilter = y => ["all", ["<=", ["get", "f"], y], [">=", ["get", "t"], y]];
+const LAYER_FILTERS = {
+  "fill":       y => ["all", yearFilter(y), ["==", ["get", "k"], "leaf"]],
+  "leaf-line":  y => ["all", yearFilter(y), ["==", ["get", "k"], "leaf"]],
+  "group-line": y => ["all", yearFilter(y), ["==", ["get", "k"], "group"]],
+  "rel-line":   y => ["all", yearFilter(y), ["==", ["get", "k"], "rel"]],
+  "labels":     y => yearFilter(y),
+  "hover-fill": y => ["all", yearFilter(y), ["==", ["get", "k"], "leaf"], ["==", ["get", "id"], hovered ?? -1]],
+  "sel-line":   y => ["all", yearFilter(y), ["any", ["==", ["get", "id"], selected ?? -1], ["==", ["get", "p"], selected ?? -1]]],
+};
+
+const map = new maplibregl.Map({
+  container: "map",
+  center: [45, 32], zoom: 2.2, minZoom: 1, maxZoom: 10,
+  renderWorldCopies: false,
+  attributionControl: false,
+  style: {
+    version: 8,
+    glyphs: GLYPHS,
+    sources: { b: { type: "vector", url: TILES } },
+    layers: [
+      { id: "ocean", type: "background", paint: { "background-color": "#c9dbdc" } },
+      { id: "land", type: "fill", source: "b", "source-layer": "land", paint: { "fill-color": "#f3ecdc" } },
+      { id: "fill", type: "fill", source: "b", "source-layer": "polities", filter: LAYER_FILTERS.fill(year),
+        paint: { "fill-color": ["get", "c"], "fill-opacity": 0.66 } },
+      { id: "hover-fill", type: "fill", source: "b", "source-layer": "polities", filter: LAYER_FILTERS["hover-fill"](year),
+        paint: { "fill-color": "#fff8e6", "fill-opacity": 0.28 } },
+      { id: "lakes", type: "fill", source: "b", "source-layer": "lakes", paint: { "fill-color": "#c9dbdc" } },
+      { id: "rivers", type: "line", source: "b", "source-layer": "rivers", minzoom: 3,
+        paint: { "line-color": "#9fbcc0", "line-width": ["interpolate", ["linear"], ["zoom"], 3, 0.4, 7, 1.2] } },
+      { id: "leaf-line", type: "line", source: "b", "source-layer": "polities", filter: LAYER_FILTERS["leaf-line"](year),
+        paint: { "line-color": "#4a3a2a", "line-opacity": 0.45, "line-width": ["interpolate", ["linear"], ["zoom"], 1, 0.3, 6, 1] } },
+      { id: "group-line", type: "line", source: "b", "source-layer": "polities", filter: LAYER_FILTERS["group-line"](year),
+        paint: { "line-color": "#3a2b1d", "line-opacity": 0.75, "line-width": ["interpolate", ["linear"], ["zoom"], 1, 0.9, 6, 2.2] } },
+      { id: "rel-line", type: "line", source: "b", "source-layer": "polities", filter: LAYER_FILTERS["rel-line"](year),
+        paint: { "line-color": "#8a3b24", "line-opacity": 0.7, "line-dasharray": [3, 2], "line-width": ["interpolate", ["linear"], ["zoom"], 1, 0.8, 6, 1.8] } },
+      { id: "sel-line", type: "line", source: "b", "source-layer": "polities", filter: LAYER_FILTERS["sel-line"](year),
+        paint: { "line-color": "#8a3b24", "line-width": ["interpolate", ["linear"], ["zoom"], 1, 1.6, 6, 3.2] } },
+      { id: "labels", type: "symbol", source: "b", "source-layer": "labels", filter: LAYER_FILTERS.labels(year),
+        layout: {
+          "text-field": ["get", "n"],
+          "text-font": ["case", ["==", ["get", "sub"], 1], ["literal", ["Noto Sans Italic"]], ["literal", ["Noto Sans Medium"]]],
+          "text-size": ["interpolate", ["linear"], ["ln", ["max", ["get", "a"], 1]], 8, 10.5, 12, 12, 14, 14, 16, 16],
+          "text-transform": ["case", ["==", ["get", "k"], "group"], "uppercase", "none"],
+          "text-letter-spacing": ["case", ["==", ["get", "k"], "group"], 0.08, 0.01],
+          "text-max-width": 8,
+          "symbol-sort-key": ["-", 0, ["get", "a"]],
+          "text-padding": 4,
+        },
+        paint: { "text-color": "#2f241a", "text-halo-color": "rgba(246,240,226,.9)", "text-halo-width": 1.4 } },
+    ],
+  },
+});
+map.addControl(new maplibregl.NavigationControl({ showCompass: false }), "top-right");
+map.addControl(new maplibregl.AttributionControl({
+  compact: true,
+  customAttribution: 'Borders: <a href="https://github.com/Seshat-Global-History-Databank/cliopatria" target="_blank">Cliopatria</a>, Seshat Global History Databank, <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank">CC BY 4.0</a> (simplified for display) · <a href="https://www.naturalearthdata.com" target="_blank">Natural Earth</a>',
+}), "bottom-right");
+
+function applyFilters() {
+  if (!map.isStyleLoaded()) return;
+  for (const [id, fn] of Object.entries(LAYER_FILTERS)) map.setFilter(id, fn(year));
+}
+
+// ---------- year state ----------
+const $ = id => document.getElementById(id);
+function setYear(y, { fromSlider = false } = {}) {
+  y = clampYear(y);
+  if (y === year && !fromSlider) return;
+  year = y;
+  $("year").textContent = fmtYear(y);
+  if (document.activeElement !== $("yearIn")) $("yearIn").value = fmtYear(y);
+  if (!fromSlider) $("slider").value = y;
+  updateCount();
+  applyFilters();
+  if (selected != null) renderPanel();
+  writeHash();
+}
+function updateCount() {
+  if (!INDEX.length) return;
+  let n = 0;
+  for (const p of INDEX) {
+    if (p.k === "rel") continue;
+    const r = rowAt(p, year);
+    if (r && r[3] < 0) n++; // count top-level polities only
+  }
+  $("count").textContent = `${n} polities`;
+}
+
+$("slider").addEventListener("input", e => { stop(); setYear(+e.target.value, { fromSlider: true }); });
+document.querySelectorAll("[data-step]").forEach(b => b.addEventListener("click", () => { stop(); step(+b.dataset.step); }));
+function step(d) {
+  let y = year + d;
+  if (year > 0 && y <= 0) y -= 1; else if (year < 0 && y >= 0) y += 1; // skip year zero
+  setYear(y);
+}
+$("yearIn").addEventListener("keydown", e => {
+  if (e.key === "Enter") { const y = parseYear(e.target.value); if (y != null) { stop(); setYear(y); } e.target.blur(); }
+});
+$("yearIn").addEventListener("blur", e => { e.target.value = fmtYear(year); });
+
+// ticks every 500 years
+(() => {
+  const t = $("ticks");
+  for (let y = -3000; y <= 2000; y += 500) {
+    const s = document.createElement("span");
+    s.style.left = `${((y - MIN_YEAR) / (MAX_YEAR - MIN_YEAR)) * 100}%`;
+    s.textContent = y === 0 ? "AD 1" : (y < 0 ? `${-y} BC` : `${y}`);
+    if (y % 1000) s.className = "minor";
+    t.appendChild(s);
+  }
+})();
+
+// ---------- playback ----------
+let playing = false, lastT = 0, acc = 0;
+function play() {
+  if (year >= MAX_YEAR) setYear(MIN_YEAR);
+  playing = true; lastT = performance.now(); acc = year;
+  $("play").textContent = "❚❚";
+  requestAnimationFrame(tick);
+}
+function stop() { playing = false; $("play").textContent = "▶"; }
+function tick(t) {
+  if (!playing) return;
+  const dt = Math.min(0.1, (t - lastT) / 1000); lastT = t;
+  acc += dt * +$("speed").value;
+  if (acc === 0) acc = 1;
+  const y = clampYear(Math.floor(acc));
+  if (y !== year) setYear(y);
+  if (year >= MAX_YEAR) return stop();
+  requestAnimationFrame(tick);
+}
+$("play").addEventListener("click", () => playing ? stop() : play());
+document.addEventListener("keydown", e => {
+  if (e.target.tagName === "INPUT" && e.target.type !== "range") return;
+  if (e.key === " ") { e.preventDefault(); playing ? stop() : play(); }
+  else if (e.key === "ArrowLeft") { e.preventDefault(); stop(); step(e.shiftKey ? -10 : -1); }
+  else if (e.key === "ArrowRight") { e.preventDefault(); stop(); step(e.shiftKey ? 10 : 1); }
+  else if (e.key === "Escape") select(null);
+});
+
+// ---------- hover + click ----------
+const tip = $("tip");
+map.on("mousemove", e => {
+  const f = map.queryRenderedFeatures(e.point, { layers: ["fill"] })[0];
+  const id = f ? f.properties.id : null;
+  map.getCanvas().style.cursor = f ? "pointer" : "";
+  if (id !== hovered) { hovered = id; map.setFilter("hover-fill", LAYER_FILTERS["hover-fill"](year)); }
+  if (!f || !BY_ID.has(id)) { tip.style.display = "none"; return; }
+  const p = BY_ID.get(id);
+  const parent = f.properties.p != null ? BY_ID.get(f.properties.p) : null;
+  tip.innerHTML = `${esc(p.n)}${parent ? `<small>part of ${esc(parent.n)}</small>` : ""}`;
+  tip.style.display = "block";
+  const x = Math.min(e.point.x + 14, innerWidth - tip.offsetWidth - 8);
+  tip.style.left = x + "px"; tip.style.top = (e.point.y + 14) + "px";
+});
+map.on("mouseout", () => { tip.style.display = "none"; hovered = null; applyFilters(); });
+map.on("click", e => {
+  tip.style.display = "none";
+  const f = map.queryRenderedFeatures(e.point, { layers: ["fill"] })[0];
+  select(f ? f.properties.id : null);
+});
+
+function select(id) {
+  selected = id;
+  applyFilters();
+  $("panel").classList.toggle("open", id != null);
+  if (id != null) renderPanel();
+  writeHash();
+}
+$("close").addEventListener("click", () => select(null));
+
+function rowAt(p, y) { return p.rows.find(r => r[0] <= y && y <= r[1]); }
+
+function renderPanel() {
+  const p = BY_ID.get(selected);
+  if (!p) return;
+  const now = rowAt(p, year);
+  const kind = p.k === "group" ? "Empire or composite polity" : p.k === "rel" ? "Alliance or relation" : "Polity";
+  const parents = now && now[3] >= 0 && BY_ID.has(now[3]) ? [BY_ID.get(now[3])] : [];
+  const members = p.comp.map(i => BY_ID.get(i)).filter(Boolean);
+  const wiki = p.w ? `https://en.wikipedia.org/wiki/${encodeURIComponent(p.w.replace(/ /g, "_"))}` : null;
+  const wd = p.q ? `https://www.wikidata.org/wiki/${p.q}` : null;
+  $("panelBody").innerHTML = `
+    <div class="kind">${kind}</div>
+    <h2><span class="sw" style="background:${p.c}"></span>${esc(p.n)}</h2>
+    <dl>
+      <dt>Existed</dt><dd>${fmtSpan(p.f, p.t)}</dd>
+      <dt>In ${fmtYear(year)}</dt><dd>${now ? km2(now[2]) : "<i>not on the map this year</i>"}</dd>
+      <dt>Peak</dt><dd>${km2(p.peak.a)}<br><span class="link" data-year="${p.peak.f}">${fmtSpan(p.peak.f, p.peak.t)}</span></dd>
+      ${parents.length ? `<dt>Part of</dt><dd>${parents.map(x => `<span class="link" data-id="${x.id}">${esc(x.n)}</span>`).join(", ")}</dd>` : ""}
+    </dl>
+    ${sparkline(p)}
+    ${members.length ? `<div class="members"><b>Made up of</b><br>${members.map(x => `<span class="link" data-id="${x.id}">${esc(x.n)}</span>`).join(" · ")}</div>` : ""}
+    <div class="actions">
+      <button id="zoomTo">Zoom to peak</button>
+      ${wiki ? `<a href="${wiki}" target="_blank" rel="noopener"><button>Wikipedia</button></a>` : ""}
+      ${wd ? `<a href="${wd}" target="_blank" rel="noopener"><button>Wikidata</button></a>` : ""}
+    </div>`;
+  $("zoomTo").onclick = () => { stop(); setYear(p.peak.f); fitTo(p.peak.b); };
+  $("panelBody").querySelectorAll("[data-id]").forEach(el => el.onclick = () => focusPolity(BY_ID.get(+el.dataset.id), false));
+  $("panelBody").querySelectorAll("[data-year]").forEach(el => el.onclick = () => { stop(); setYear(+el.dataset.year); });
+  const svg = $("spark");
+  if (svg) svg.onclick = e => {
+    const r = svg.getBoundingClientRect();
+    stop(); setYear(p.f + (e.clientX - r.left) / r.width * (p.t - p.f));
+  };
+}
+
+function sparkline(p) {
+  const W = 288, H = 70, span = Math.max(1, p.t - p.f), max = p.peak.a || 1;
+  const x = y => ((y - p.f) / span) * W, yv = a => H - 4 - (a / max) * (H - 10);
+  let d = "";
+  for (const [f, t, a] of p.rows) d += `M${x(f).toFixed(1)},${H}V${yv(a).toFixed(1)}H${x(t + 1 > p.t ? p.t : t + 1).toFixed(1)}V${H}`;
+  const cur = year >= p.f && year <= p.t ? `<line x1="${x(year)}" x2="${x(year)}" y1="0" y2="${H}" stroke="#8a3b24" stroke-width="1.5"/>` : "";
+  return `<svg id="spark" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" style="cursor:pointer" title="Click to jump to a year">
+      <path d="${d}" fill="${p.c}" stroke="${p.c}" stroke-width=".8" fill-opacity=".75"/>${cur}</svg>
+    <div class="sparkcap"><span>${fmtYear(p.f)}</span><span>territory over time</span><span>${fmtYear(p.t)}</span></div>`;
+}
+
+function fitTo(b) {
+  map.fitBounds([[b[0], b[1]], [b[2], b[3]]], { padding: { top: 90, bottom: 140, left: 330, right: 350 }, maxZoom: 6, duration: 900 });
+}
+
+function focusPolity(p, fit = true) {
+  if (!p) return;
+  stop();
+  if (!rowAt(p, year)) setYear(p.peak.f);
+  select(p.id);
+  if (fit) fitTo(p.peak.b);
+}
+
+// ---------- search ----------
+const results = $("results");
+let hits = [], hi = 0;
+$("search").addEventListener("input", e => {
+  const q = norm(e.target.value);
+  hits = !q ? [] : INDEX
+    .filter(p => p.k !== "rel" && norm(p.n).includes(q))
+    .sort((a, b) => (norm(b.n).startsWith(q) - norm(a.n).startsWith(q)) || b.peak.a - a.peak.a)
+    .slice(0, 8);
+  hi = 0; drawHits();
+});
+$("search").addEventListener("keydown", e => {
+  if (e.key === "ArrowDown") { hi = Math.min(hits.length - 1, hi + 1); drawHits(); e.preventDefault(); }
+  else if (e.key === "ArrowUp") { hi = Math.max(0, hi - 1); drawHits(); e.preventDefault(); }
+  else if (e.key === "Enter" && hits[hi]) pick(hits[hi]);
+  else if (e.key === "Escape") { e.target.value = ""; hits = []; drawHits(); }
+});
+function drawHits() {
+  results.innerHTML = hits.map((p, i) =>
+    `<li data-i="${i}" class="${i === hi ? "on" : ""}"><span class="sw" style="background:${p.c}"></span>${esc(p.n)}<small>${fmtSpan(p.f, p.t)}</small></li>`).join("");
+  results.querySelectorAll("li").forEach(li => li.onclick = () => pick(hits[+li.dataset.i]));
+}
+function pick(p) { $("search").value = ""; hits = []; drawHits(); $("search").blur(); focusPolity(p); }
+const norm = s => s.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().trim();
+const esc = s => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+
+// ---------- URL hash: #y=1066&m=zoom/lat/lng&p=id ----------
+let hashTimer;
+function writeHash() {
+  clearTimeout(hashTimer);
+  hashTimer = setTimeout(() => {
+    const c = map.getCenter();
+    let h = `#y=${year}&m=${map.getZoom().toFixed(2)}/${c.lat.toFixed(2)}/${c.lng.toFixed(2)}`;
+    if (selected != null) h += `&p=${selected}`;
+    history.replaceState(null, "", h);
+  }, 250);
+}
+function readHash() {
+  const h = new URLSearchParams(location.hash.slice(1));
+  const m = (h.get("m") || "").split("/").map(Number);
+  if (m.length === 3 && m.every(Number.isFinite)) map.jumpTo({ zoom: m[0], center: [m[2], m[1]] });
+  if (h.has("y")) { const y = parseInt(h.get("y"), 10); if (Number.isFinite(y)) year = clampYear(y); }
+  return h.has("p") ? +h.get("p") : null;
+}
+map.on("moveend", writeHash);
+
+// ---------- boot ----------
+const initialSel = readHash();
+$("slider").value = year; $("year").textContent = fmtYear(year); $("yearIn").value = fmtYear(year);
+
+map.on("load", applyFilters);
+map.once("idle", () => $("loading").remove());
+map.on("error", e => console.warn(e.error || e));
+
+fetch(DATA_BASE + "index.json")
+  .then(r => { if (!r.ok) throw new Error(r.status); return r.json(); })
+  .then(d => {
+    INDEX = d.polities;
+    for (const p of INDEX) BY_ID.set(p.id, p);
+    updateCount();
+    if (initialSel != null && BY_ID.has(initialSel)) select(initialSel);
+  })
+  .catch(err => { $("count").textContent = "Could not load polity index"; console.error(err); });
+</script>
+</body>
+</html>

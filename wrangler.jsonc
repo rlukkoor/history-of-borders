@@ -1,0 +1,7 @@
+{
+  // Static site served as a Worker with static assets (same setup as Tree of Life Explorer).
+  // Map data is not in the repo: it lives on R2 under borders/v1/ (see README).
+  "name": "history-of-borders",
+  "compatibility_date": "2025-09-01",
+  "assets": { "directory": "./public" }
+}
