@@ -2,11 +2,13 @@
 """
 History of Borders Atlas: data build.
 
-Turns the Cliopatria GeoJSON (Seshat Global History Databank) into:
+Turns the Cliopatria GeoJSON (Seshat Global History Databank), plus the local
+fixes in tools/corrections.json, into:
   dist/borders.pmtiles   vector tiles: polities, labels, land, lakes, rivers
-  dist/index.json        one record per polity (names, links, dates, area history)
+  dist/index.json        one record per polity (names, links, dates, area history, lineage, fixes)
+  dist/gaps.csv          polities that vanish and return, for reviewing the data
 
-Requires: Python 3.10+, shapely (pip install shapely), tippecanoe (brew install tippecanoe)
+Requires: Python 3.10+, shapely and numpy (pip install shapely), tippecanoe (brew install tippecanoe)
 Usage:    python3 tools/build.py            (downloads sources into tools/cache/)
           python3 tools/build.py --source /path/to/cliopatria.geojson
 """
@@ -14,6 +16,9 @@ import argparse, hashlib, json, os, shutil, subprocess, sys, urllib.request, zip
 from collections import defaultdict
 from pathlib import Path
 
+import math
+import numpy as np
+import shapely
 from shapely.geometry import shape, mapping
 from shapely.ops import polylabel
 from shapely import STRtree
@@ -25,6 +30,7 @@ DIST = HERE / "dist"
 CLIO_ZIP = "https://github.com/Seshat-Global-History-Databank/cliopatria/raw/main/cliopatria.geojson.zip"
 NE = "https://raw.githubusercontent.com/nvkelso/natural-earth-vector/master/geojson/"
 NE_LAYERS = {"land": "ne_50m_land", "lakes": "ne_50m_lakes", "rivers": "ne_50m_rivers_lake_centerlines"}
+NE_COUNTRIES = "ne_10m_admin_0_countries"
 
 
 def fetch(url, dest):
@@ -108,6 +114,139 @@ def label_point(geom):
         return poly.representative_point()
 
 
+# ---------- corrections ----------
+R_KM = 6371.0088
+
+
+def area_km2(geom):
+    """Equal-area (cylindrical) area in km², close to Cliopatria's EPSG:6933 figures."""
+    def proj(xy):
+        x = np.radians(xy[:, 0]) * R_KM
+        y = np.sin(np.radians(np.clip(xy[:, 1], -90, 90))) * R_KM
+        return np.column_stack([x, y])
+    return shapely.transform(geom, proj).area
+
+
+def covered_years(rows, name):
+    return sorted((p["FromYear"], p["ToYear"]) for p, _ in rows if p["Name"] == name)
+
+
+def missing_ranges(a, b, covered):
+    out, cur = [], a
+    for f, t in covered:
+        if t < cur or f > b:
+            continue
+        if f > cur:
+            out.append((cur, f - 1))
+        cur = max(cur, t + 1)
+    if cur <= b:
+        out.append((cur, b))
+    return out
+
+
+def apply_corrections(rows, corr, ne_by_qid):
+    """rows: list of (props, geom). Returns new rows plus {name: [[from, to, note]]}."""
+    fixes, new = defaultdict(list), []
+    for e in corr.get("extend", []):
+        src = [(p, g) for p, g in rows if p["Name"] == e["name"] and p["FromYear"] <= e["copy_year"] <= p["ToYear"]]
+        if not src:
+            print(f"  ! extend: no {e['name']} row in {e['copy_year']}, skipped"); continue
+        p, g = src[0]
+        for f, t in missing_ranges(e["from"], e["to"], covered_years(rows, e["name"])):
+            new.append((dict(p, FromYear=f, ToYear=t, MemberOf=""), g, e["note"]))
+    for e in corr.get("add", []):
+        g = ne_by_qid.get(e["qid"])
+        if g is None:
+            print(f"  ! add: {e['qid']} not in Natural Earth, skipped"); continue
+        old = [p for p, _ in rows if p["Name"] == e["name"]]
+        base = dict(old[-1]) if old else {
+            "Name": e["name"], "Type": "POLITY", "Wikipedia": e.get("wikipedia", ""), "Wikidata": e["qid"],
+            "SeshatID": "", "Components": "", "MemberOf": ""}
+        for f, t in missing_ranges(e["from"], e["to"], covered_years(rows, e["name"])):
+            new.append((dict(base, FromYear=f, ToYear=t, MemberOf=""), g, e["note"]))
+
+    # carve each new territory out of everything else that covers it in those years
+    for np_, ng, note in new:
+        a, b = np_["FromYear"], np_["ToYear"]
+        out = []
+        for p, g in rows:
+            if p["Name"] == np_["Name"] or p["ToYear"] < a or p["FromYear"] > b or not g.intersects(ng):
+                out.append((p, g)); continue
+            if p["FromYear"] < a:
+                out.append((dict(p, ToYear=a - 1), g))
+            cut = g.difference(ng).buffer(0)
+            if not cut.is_empty and cut.area > 1e-9:
+                out.append((dict(p, FromYear=max(p["FromYear"], a), ToYear=min(p["ToYear"], b),
+                                 Area=area_km2(cut)), cut))
+            if p["ToYear"] > b:
+                out.append((dict(p, FromYear=b + 1), g))
+        rows = out
+    for np_, ng, note in new:
+        np_["Area"] = area_km2(ng)
+        rows.append((np_, ng))
+        fixes[np_["Name"]].append([np_["FromYear"], np_["ToYear"], note])
+        print(f"  + {np_['Name']} {np_['FromYear']} to {np_['ToYear']}")
+    rows.sort(key=lambda r: (r[0]["FromYear"], r[0]["Name"]))
+    return rows, fixes
+
+
+def lineage(rows, pid, limit=6):
+    """Predecessors and successors per polity: who held its territory just before it appeared
+    and just after it ended. A successor counts if it covers at least 10% of the old polity
+    or at least 30% of itself lies on the old polity's land (so Portugal follows the Estado Novo)."""
+    geoms = [g for _, g in rows]
+    tree = STRtree(geoms)
+    by = defaultdict(list)
+    for i, (p, _) in enumerate(rows):
+        if p["Type"] != "RELATION":
+            by[p["Name"]].append(i)
+    pre, suc = {}, {}
+    for name, ix in by.items():
+        first = min(ix, key=lambda i: rows[i][0]["FromYear"])
+        last = max(ix, key=lambda i: rows[i][0]["ToYear"])
+        for out, i, test in (
+            (pre, first, lambda q, y=rows[first][0]["FromYear"]: y - 6 < q["ToYear"] < y),
+            (suc, last, lambda q, y=rows[last][0]["ToYear"]: y < q["FromYear"] < y + 6),
+        ):
+            g = rows[i][1]
+            best = {}
+            for j in tree.query(g):
+                j = int(j); q = rows[j][0]
+                if q["Name"] == name or q["Type"] == "RELATION" or q.get("Components") or not test(q):
+                    continue
+                ov = g.intersection(geoms[j]).area
+                if ov <= 0 or not (ov >= 0.1 * g.area or ov >= 0.3 * geoms[j].area):
+                    continue
+                best[q["Name"]] = max(best.get(q["Name"], 0), ov)
+            if best:
+                out[name] = [pid[n] for n, _ in sorted(best.items(), key=lambda kv: -kv[1])[:limit]]
+    return pre, suc
+
+
+def gap_report(rows, path):
+    """Polities that vanish and come back, and what covers their spot meanwhile. For reviewing data."""
+    geoms = [g for _, g in rows]
+    tree = STRtree(geoms)
+    by = defaultdict(list)
+    for i, (p, _) in enumerate(rows):
+        by[p["Name"]].append(i)
+    lines = ["name,gap_from,gap_to,covered_by"]
+    for name, ix in sorted(by.items()):
+        ix.sort(key=lambda i: rows[i][0]["FromYear"])
+        for a, b in zip(ix, ix[1:]):
+            pa, pb = rows[a][0], rows[b][0]
+            if pb["FromYear"] > pa["ToYear"] + 1:
+                y = (pa["ToYear"] + pb["FromYear"]) // 2
+                pt = label_point(rows[a][1])
+                cov = sorted({rows[int(j)][0]["Name"] for j in tree.query(pt)
+                              if rows[int(j)][0]["FromYear"] <= y <= rows[int(j)][0]["ToYear"]
+                              and rows[int(j)][0]["Type"] == "POLITY" and geoms[int(j)].contains(pt)})
+                q = lambda s: '"' + s.replace('"', "'") + '"'
+                lines.append(f"{q(name)},{pa['ToYear'] + 1},{pb['FromYear'] - 1},{q('; '.join(cov))}")
+    path.write_text("\n".join(lines) + "\n")
+    return len(lines) - 1
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--source", help="path to an unzipped cliopatria.geojson (default: download)")
@@ -122,18 +261,32 @@ def main():
     work = CACHE / "work"
     work.mkdir(exist_ok=True)
 
-    print("1/4 Loading Cliopatria")
-    feats = [f for f in load_cliopatria(args.source) if f.get("geometry")]
+    print("1/5 Loading Cliopatria")
+    # buffer(0) repairs overlapping or self-intersecting parts, which break click hit-testing
+    rows = [(dict(f["properties"]), shape(f["geometry"]).buffer(0))
+            for f in load_cliopatria(args.source) if f.get("geometry")]
+
+    print("2/5 Applying tools/corrections.json")
+    corr = json.loads((HERE / "corrections.json").read_text())
+    with open(fetch(NE + NE_COUNTRIES + ".geojson", CACHE / f"{NE_COUNTRIES}.geojson")) as f:
+        ne_by_qid = {c["properties"].get("WIKIDATAID"): shape(c["geometry"]).buffer(0) for c in json.load(f)["features"]}
+    rows, fixes = apply_corrections(rows, corr, ne_by_qid)
+    aliases = corr.get("aliases", {})
+    feats = [{"properties": p} for p, _ in rows]
+    geoms = [g for _, g in rows]
 
     # One id per polity name, sorted so ids are stable for a given release
     names = sorted({f["properties"]["Name"] for f in feats})
     pid = {n: i for i, n in enumerate(names)}
+    for n in aliases:
+        if n not in pid:
+            print(f"  ! alias target not found: {n}")
+    pre, suc = lineage(rows, pid)
+    n_gaps = gap_report(rows, DIST / "gaps.csv")
 
-    print("2/4 Coloring and writing tile inputs")
+    print("3/5 Coloring and writing tile inputs")
     first_parent = lambda p: (p.get("MemberOf") or "").split(";")[0].strip()
     keys = [first_parent(f["properties"]) or f["properties"]["Name"] for f in feats]
-    # buffer(0) repairs overlapping or self-intersecting parts, which break click hit-testing
-    geoms = [shape(f["geometry"]).buffer(0) for f in feats]
     colors = assign_colors(feats, geoms, keys)
     rows = defaultdict(list)
     meta = {}
@@ -176,7 +329,7 @@ def main():
             if p.get("Components"):
                 m["comp"].update(x for x in p["Components"].split(";") if x)
 
-    print("3/4 Writing index.json")
+    print("4/5 Writing index.json")
     index = []
     for name in names:
         r = sorted(rows[name])
@@ -191,11 +344,16 @@ def main():
             "peak": {"f": peak[0], "t": peak[1], "a": peak[2], "b": peak[3]},
             "rows": [[x[0], x[1], x[2], x[4]] for x in r],  # from, to, km2, parent id or -1
         })
+        e = index[-1]
+        if name in pre: e["pre"] = pre[name]
+        if name in suc: e["suc"] = suc[name]
+        if name in aliases: e["aka"] = aliases[name]
+        if name in fixes: e["fix"] = fixes[name]
     with open(DIST / "index.json", "w") as f:
         json.dump({"source": "Cliopatria (Seshat Global History Databank), CC BY 4.0",
                    "polities": index}, f, separators=(",", ":"), ensure_ascii=False)
 
-    print("4/4 Running tippecanoe")
+    print("5/5 Running tippecanoe")
     for layer, stem in NE_LAYERS.items():
         fetch(NE + stem + ".geojson", CACHE / f"{stem}.geojson")
     out = DIST / "borders.pmtiles"
@@ -213,7 +371,8 @@ def main():
 
     for f in (out, DIST / "index.json"):
         print(f"  {f.relative_to(HERE.parent)}  {f.stat().st_size / 1e6:.1f} MB")
-    print(f"Done: {len(names)} polities, {len(feats)} rows")
+    print(f"Done: {len(names)} polities, {len(feats)} rows, {sum(len(v) for v in fixes.values())} fixes")
+    print(f"Review list of polities that vanish and return: tools/dist/gaps.csv ({n_gaps} gaps)")
 
 
 if __name__ == "__main__":

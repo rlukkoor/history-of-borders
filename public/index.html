@@ -80,7 +80,10 @@
   #spark { width: 100%; height: 70px; display: block; margin: 4px 0 2px; }
   .sparkcap { font-size: 11px; color: var(--ink-soft); display: flex; justify-content: space-between; }
   .actions { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 12px; }
-  .members { font-size: 13px; line-height: 1.6; }
+  .members { font-size: 13px; line-height: 1.6; margin-top: 8px; }
+  .fix { margin: 10px 0 2px; padding: 8px 10px; font-size: 12.5px; line-height: 1.45; background: #fbf3df; border-left: 3px solid #d4a373; border-radius: 4px; }
+  .fix b { color: var(--accent); font-weight: 600; }
+  #results li .aka { color: var(--ink-soft); font-size: 12px; }
 
   #tip { position: absolute; pointer-events: none; z-index: 4; padding: 5px 9px; font-size: 13px; display: none; white-space: nowrap; }
   #tip small { color: var(--ink-soft); display: block; font-size: 11.5px; }
@@ -148,7 +151,7 @@
 <script>
 // Data lives on R2. Bump the version folder (v1, v2…) whenever tools/build.py output changes.
 const DATA_BASE = new URLSearchParams(location.search).get("data")
-  || "https://pub-e3ecf9f1e1f644af92570d71148b733a.r2.dev/borders/v1/";
+  || "https://pub-e3ecf9f1e1f644af92570d71148b733a.r2.dev/borders/v2/";
 const GLYPHS = "https://protomaps.github.io/basemaps-assets/fonts/{fontstack}/{range}.pbf";
 
 const MIN_YEAR = -3400, MAX_YEAR = 2024;
@@ -233,7 +236,7 @@ const map = new maplibregl.Map({
 map.addControl(new maplibregl.NavigationControl({ showCompass: false }), "top-right");
 map.addControl(new maplibregl.AttributionControl({
   compact: true,
-  customAttribution: 'Borders: <a href="https://github.com/Seshat-Global-History-Databank/cliopatria" target="_blank">Cliopatria</a>, Seshat Global History Databank, <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank">CC BY 4.0</a> (simplified for display) · <a href="https://www.naturalearthdata.com" target="_blank">Natural Earth</a>',
+  customAttribution: 'Borders: <a href="https://github.com/Seshat-Global-History-Databank/cliopatria" target="_blank">Cliopatria</a>, Seshat Global History Databank, <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank">CC BY 4.0</a> (simplified, with a few <a href="https://github.com/rlukkoor/history-of-borders/blob/main/tools/corrections.json" target="_blank">corrections</a>) · <a href="https://www.naturalearthdata.com" target="_blank">Natural Earth</a>',
 }), "bottom-right");
 
 function applyFilters() {
@@ -368,7 +371,11 @@ function renderPanel() {
       <dt>In ${fmtYear(year)}</dt><dd>${now ? km2(now[2]) : "<i>not on the map this year</i>"}</dd>
       <dt>Peak</dt><dd>${km2(p.peak.a)}<br><span class="link" data-year="${p.peak.f}">${fmtSpan(p.peak.f, p.peak.t)}</span></dd>
       ${parents.length ? `<dt>Part of</dt><dd>${parents.map(x => `<span class="link" data-id="${x.id}">${esc(x.n)}</span>`).join(", ")}</dd>` : ""}
+      ${p.aka ? `<dt>Also</dt><dd>${p.aka.map(esc).join(", ")}</dd>` : ""}
+      ${lineageRow("Preceded by", p.pre, "end")}
+      ${lineageRow("Followed by", p.suc, "start")}
     </dl>
+    ${fixNote(p)}
     ${sparkline(p)}
     ${members.length ? `<div class="members"><b>Made up of</b><br>${members.map(x => `<span class="link" data-id="${x.id}">${esc(x.n)}</span>`).join(" · ")}</div>` : ""}
     <div class="actions">
@@ -377,13 +384,30 @@ function renderPanel() {
       ${wd ? `<a href="${wd}" target="_blank" rel="noopener"><button>Wikidata</button></a>` : ""}
     </div>`;
   $("zoomTo").onclick = () => { stop(); setYear(p.peak.f); fitTo(p.peak.b); };
-  $("panelBody").querySelectorAll("[data-id]").forEach(el => el.onclick = () => focusPolity(BY_ID.get(+el.dataset.id), false));
+  $("panelBody").querySelectorAll("[data-id]").forEach(el => el.onclick = () => {
+    const q = BY_ID.get(+el.dataset.id);
+    // predecessors open at their last year, successors at their first, so the handover is visible
+    const at = el.dataset.at === "end" ? q.t : el.dataset.at === "start" ? q.f : null;
+    focusPolity(q, false, at);
+  });
   $("panelBody").querySelectorAll("[data-year]").forEach(el => el.onclick = () => { stop(); setYear(+el.dataset.year); });
   const svg = $("spark");
   if (svg) svg.onclick = e => {
     const r = svg.getBoundingClientRect();
     stop(); setYear(p.f + (e.clientX - r.left) / r.width * (p.t - p.f));
   };
+}
+
+function lineageRow(label, ids, at) {
+  const list = (ids || []).map(i => BY_ID.get(i)).filter(Boolean);
+  if (!list.length) return "";
+  return `<dt>${label}</dt><dd>${list.map(x => `<span class="link" data-id="${x.id}" data-at="${at}">${esc(x.n)}</span>`).join(", ")}</dd>`;
+}
+
+function fixNote(p) {
+  const notes = (p.fix || []).filter(([f, t]) => f <= year && year <= t);
+  if (!notes.length) return "";
+  return `<div class="fix"><b>Corrected in this atlas.</b> ${esc(notes[0][2])}</div>`;
 }
 
 function sparkline(p) {
@@ -401,10 +425,11 @@ function fitTo(b) {
   map.fitBounds([[b[0], b[1]], [b[2], b[3]]], { padding: { top: 90, bottom: 140, left: 330, right: 350 }, maxZoom: 6, duration: 900 });
 }
 
-function focusPolity(p, fit = true) {
+function focusPolity(p, fit = true, at = null) {
   if (!p) return;
   stop();
-  if (!rowAt(p, year)) setYear(p.peak.f);
+  if (at != null) setYear(at);
+  else if (!rowAt(p, year)) setYear(p.peak.f);
   select(p.id);
   if (fit) fitTo(p.peak.b);
 }
@@ -414,10 +439,20 @@ const results = $("results");
 let hits = [], hi = 0;
 $("search").addEventListener("input", e => {
   const q = norm(e.target.value);
+  // match the name, any alias (Estado Novo is Portugal) and the Wikipedia title
+  const score = p => {
+    const n = norm(p.n);
+    if (n.startsWith(q)) return 3;
+    if (n.includes(q)) return 2;
+    if ((p.aka || []).some(a => norm(a).includes(q))) return 2;
+    if (p.w && norm(p.w).includes(q)) return 1;
+    return 0;
+  };
   hits = !q ? [] : INDEX
-    .filter(p => p.k !== "rel" && norm(p.n).includes(q))
-    .sort((a, b) => (norm(b.n).startsWith(q) - norm(a.n).startsWith(q)) || b.peak.a - a.peak.a)
-    .slice(0, 8);
+    .filter(p => p.k !== "rel")
+    .map(p => [p, score(p)]).filter(([, s]) => s)
+    .sort((a, b) => b[1] - a[1] || b[0].peak.a - a[0].peak.a)
+    .slice(0, 10).map(([p]) => p);
   hi = 0; drawHits();
 });
 $("search").addEventListener("keydown", e => {
@@ -428,7 +463,7 @@ $("search").addEventListener("keydown", e => {
 });
 function drawHits() {
   results.innerHTML = hits.map((p, i) =>
-    `<li data-i="${i}" class="${i === hi ? "on" : ""}"><span class="sw" style="background:${p.c}"></span>${esc(p.n)}<small>${fmtSpan(p.f, p.t)}</small></li>`).join("");
+    `<li data-i="${i}" class="${i === hi ? "on" : ""}"><span class="sw" style="background:${p.c}"></span><span>${esc(p.n)}${p.aka ? ` <span class="aka">${esc(p.aka[0])}</span>` : ""}</span><small>${fmtSpan(p.f, p.t)}</small></li>`).join("");
   results.querySelectorAll("li").forEach(li => li.onclick = () => pick(hits[+li.dataset.i]));
 }
 function pick(p) { $("search").value = ""; hits = []; drawHits(); $("search").blur(); focusPolity(p); }

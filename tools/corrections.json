@@ -1,0 +1,65 @@
+{
+  "_readme": [
+    "Local fixes applied on top of Cliopatria by tools/build.py.",
+    "extend: keep a polity on the map for extra years, reusing its shape from copy_year.",
+    "add: fill years when a polity is missing, using its modern Natural Earth shape (matched by Wikidata id). Only years with no existing row are filled.",
+    "Both carve the polity's territory out of whatever else covers it in those years.",
+    "aliases: extra search terms for polities whose Cliopatria name differs from the everyday name.",
+    "Every fix is flagged in the site's info panel, as CC BY 4.0 asks us to indicate changes."
+  ],
+
+  "extend": [
+    { "name": "Czechoslovakia", "from": 1969, "to": 1991, "copy_year": 1968,
+      "note": "Cliopatria folds Czechoslovakia into the USSR after the 1968 Warsaw Pact invasion. It stayed a sovereign state until 1992, so this atlas keeps it on the map." },
+    { "name": "Republic of Vietnam", "from": 1967, "to": 1972, "copy_year": 1966,
+      "note": "Cliopatria assigns South Vietnam to the United States during the war years. It remained a sovereign state, so this atlas keeps it on the map." }
+  ],
+
+  "add": [
+    { "name": "Principality of Liechtenstein", "qid": "Q347", "from": 1815, "to": 2024,
+      "note": "Cliopatria ends Liechtenstein in 1814. It has been sovereign ever since; shape from Natural Earth." },
+    { "name": "Principality of Monaco", "qid": "Q235", "from": 1815, "to": 1944,
+      "note": "Cliopatria places Monaco inside France from 1815 to 1944. It stayed a sovereign principality; shape from Natural Earth." },
+    { "name": "Republic of San Marino", "qid": "Q238", "from": 1631, "to": 2024,
+      "note": "Cliopatria only shows San Marino for 1797 to 1799. Its independence was recognized by the Papacy in 1631; shape from Natural Earth." },
+    { "name": "Vatican City", "qid": "Q237", "from": 1929, "to": 2024, "wikipedia": "Vatican City",
+      "note": "Missing from Cliopatria. Sovereign since the 1929 Lateran Treaty; shape from Natural Earth." },
+    { "name": "Comoros", "qid": "Q970", "from": 1975, "to": 2024, "wikipedia": "Comoros",
+      "note": "Missing from Cliopatria (its islands were drawn as part of Cabo Verde). Independent since 1975; shape from Natural Earth." },
+    { "name": "Maldives", "qid": "Q826", "from": 1965, "to": 2024, "wikipedia": "Maldives",
+      "note": "Missing from Cliopatria. Independent since 1965; shape from Natural Earth." },
+    { "name": "Tonga", "qid": "Q678", "from": 1970, "to": 2024, "wikipedia": "Tonga",
+      "note": "Missing from Cliopatria. Fully independent since 1970; shape from Natural Earth." },
+    { "name": "Samoa", "qid": "Q683", "from": 1962, "to": 2024, "wikipedia": "Samoa",
+      "note": "Missing from Cliopatria. Independent since 1962; shape from Natural Earth." },
+    { "name": "Nauru", "qid": "Q697", "from": 1968, "to": 2024, "wikipedia": "Nauru",
+      "note": "Missing from Cliopatria. Independent since 1968; shape from Natural Earth." },
+    { "name": "Tuvalu", "qid": "Q672", "from": 1978, "to": 2024, "wikipedia": "Tuvalu",
+      "note": "Missing from Cliopatria. Independent since 1978; shape from Natural Earth." },
+    { "name": "Kiribati", "qid": "Q710", "from": 1979, "to": 2024, "wikipedia": "Kiribati",
+      "note": "Missing from Cliopatria. Independent since 1979; shape from Natural Earth." },
+    { "name": "Marshall Islands", "qid": "Q709", "from": 1986, "to": 2024, "wikipedia": "Marshall Islands",
+      "note": "Missing from Cliopatria. Independent since 1986; shape from Natural Earth." },
+    { "name": "Federated States of Micronesia", "qid": "Q702", "from": 1986, "to": 2024, "wikipedia": "Federated States of Micronesia",
+      "note": "Missing from Cliopatria. Independent since 1986; shape from Natural Earth." }
+  ],
+
+  "aliases": {
+    "Portuguese Republic": ["Portugal"],
+    "Estado Novo": ["Portugal"],
+    "Francoist Spain": ["Spain"],
+    "First Spanish Republic": ["Spain"],
+    "French Third Republic": ["France"],
+    "French Fourth Republic": ["France"],
+    "French Fifth Republic": ["France"],
+    "Éire": ["Ireland"],
+    "Third Hellenic Republic": ["Greece"],
+    "Second Hellenic Republic": ["Greece"],
+    "Second Republic of Austria": ["Austria"],
+    "Union of Soviet Socialist Republics": ["USSR", "Soviet Union"],
+    "Communist Cuba": ["Cuba"],
+    "Zaire": ["Congo", "Democratic Republic of the Congo"],
+    "Unitary State of Brazil": ["Brazil"],
+    "Brazilian Republic": ["Brazil"]
+  }
+}
